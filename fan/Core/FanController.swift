@@ -447,12 +447,33 @@ class FanController: ObservableObject {
 
         guard currentTemp > 0, monitor.numberOfFans > 0 else { return }
 
+        if currentTemp < autoThreshold {
+            if isControlEnabled || lastAppliedSpeed != 0 {
+                lastAppliedSpeed = 0
+                restoreAutomaticControl()
+            } else {
+                let idleStatus = "Auto — Idle (< \(Int(autoThreshold))°C)"
+                if statusMessage != idleStatus {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self = self, self.mode == .automatic else { return }
+                        self.statusMessage = idleStatus
+                    }
+                }
+            }
+            return
+        }
+
         let response = autoAggressiveness
         let midPoint = 1.5
 
-        let tempFloor = 30.0
+        let tempFloor = autoThreshold
         let tempCeiling = 90.0
-        let tempRatio = max(0.0, min(1.0, (currentTemp - tempFloor) / (tempCeiling - tempFloor)))
+        let tempRatio: Double
+        if tempCeiling > tempFloor {
+            tempRatio = max(0.0, min(1.0, (currentTemp - tempFloor) / (tempCeiling - tempFloor)))
+        } else {
+            tempRatio = 1.0
+        }
         let autoCeiling = min(autoMaxSpeed, unifiedMaxClamp)
         let autoFloor = unifiedMinClamp
         let tempBasedSpeed = Double(autoFloor) + Double(max(0, autoCeiling - autoFloor)) * tempRatio
