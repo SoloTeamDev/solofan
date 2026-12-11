@@ -33,6 +33,7 @@ class FanController: ObservableObject {
     /// Largest target RPM last applied (used for auto-mode hysteresis).
     @Published var lastAppliedSpeed: Int = 0
     private var hasAppliedZeroBelowThreshold: Bool = false
+    private var lastZeroApplyTime: Date?
 
     private weak var systemMonitor: SystemMonitor?
     private var autoControlTimer: Timer?
@@ -123,6 +124,7 @@ class FanController: ObservableObject {
         if mode == .manual && isControlEnabled {
             applyManualTargets()
         } else if mode == .automatic && isControlEnabled {
+            hasAppliedZeroBelowThreshold = false
             lastAppliedSpeed = 0
             updateAutoControl()
         }
@@ -188,6 +190,7 @@ class FanController: ObservableObject {
         case .automatic:
             enableManualMode()
             startAutoControl()
+            hasAppliedZeroBelowThreshold = false
             lastAppliedSpeed = 0
             updateAutoControl()
             print("FanController: Auto mode reapplied")
@@ -473,11 +476,17 @@ class FanController: ObservableObject {
                 if !isControlEnabled {
                     enableManualMode()
                 }
-                if !hasAppliedZeroBelowThreshold || lastAppliedSpeed != 0 {
+                let cooldownElapsed = Date().timeIntervalSince(lastZeroApplyTime ?? .distantPast) > 4.0
+                let systemReclaimed = cooldownElapsed && (
+                    monitor.fanTargetSpeeds.contains { $0 > 0 } ||
+                    monitor.fanModes.contains { $0 != 1 }
+                )
+                if !hasAppliedZeroBelowThreshold || lastAppliedSpeed != 0 || systemReclaimed {
                     let zeroTargets = Array(repeating: 0, count: monitor.numberOfFans)
                     applyFanTargets(zeroTargets, allowZero: true)
                     lastAppliedSpeed = 0
                     hasAppliedZeroBelowThreshold = true
+                    lastZeroApplyTime = Date()
                     let offStatus = "Auto — Off (0 RPM < \(Int(autoThreshold))°C)"
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self, self.mode == .automatic else { return }

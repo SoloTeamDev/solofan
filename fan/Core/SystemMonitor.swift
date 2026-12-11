@@ -103,6 +103,8 @@ class SystemMonitor: ObservableObject {
     @Published var cpuTemperature: Double?
     @Published var gpuTemperature: Double?
     @Published var fanSpeeds: [Int] = []
+    @Published var fanTargetSpeeds: [Int] = []
+    @Published var fanModes: [Int] = []
     @Published var fanMinSpeeds: [Int] = []
     @Published var fanMaxSpeeds: [Int] = []
     @Published var numberOfFans: Int = 0
@@ -323,17 +325,27 @@ class SystemMonitor: ObservableObject {
             
             // Read fan data
             var speeds: [Int] = []
+            var targetSpeeds: [Int] = []
+            var modes: [Int] = []
             var minSpeeds: [Int] = []
             var maxSpeeds: [Int] = []
             
             for i in 0..<self.numberOfFans {
-                // F%dAc = Actual speed, F%dMn = Minimum, F%dMx = Maximum
+                // F%dAc = Actual speed, F%dTg = Target speed, F%dMn = Minimum, F%dMx = Maximum
                 let actualKey = String(format: "F%dAc", i)
+                let targetKey = String(format: "F%dTg", i)
                 let minKey = String(format: "F%dMn", i)
                 let maxKey = String(format: "F%dMx", i)
                 
                 if let speed = self.readSMCFanSpeed(key: actualKey) {
                     speeds.append(speed)
+                }
+                if let target = self.readSMCFanSpeed(key: targetKey) {
+                    targetSpeeds.append(target)
+                }
+                if let modeVal = self.readSMCValue(key: String(format: "F%dMd", i))
+                    ?? self.readSMCValue(key: String(format: "F%dmd", i)) {
+                    modes.append(Int(modeVal))
                 }
                 if let min = self.readSMCFanSpeed(key: minKey) {
                     minSpeeds.append(min)
@@ -370,6 +382,8 @@ class SystemMonitor: ObservableObject {
                 if self.cpuTemperature != cpuTemp { self.cpuTemperature = cpuTemp }
                 if self.gpuTemperature != gpuTemp { self.gpuTemperature = gpuTemp }
                 if self.fanSpeeds != speeds { self.fanSpeeds = speeds }
+                if self.fanTargetSpeeds != targetSpeeds { self.fanTargetSpeeds = targetSpeeds }
+                if self.fanModes != modes { self.fanModes = modes }
                 if self.fanMinSpeeds != minSpeeds { self.fanMinSpeeds = minSpeeds }
                 if self.fanMaxSpeeds != maxSpeeds { self.fanMaxSpeeds = maxSpeeds }
 
