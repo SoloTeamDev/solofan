@@ -109,6 +109,22 @@ struct AutoModeSettingsWidget: View {
                 step: 0.1
             )
             .accentColor(.purple)
+
+            Toggle(isOn: Binding(
+                get: { viewModel.autoRestoreSystemBelowThreshold },
+                set: { viewModel.setAutoRestoreSystemBelowThreshold($0) }
+            )) {
+                HStack(spacing: 4) {
+                    Image(systemName: "applelogo")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                    Text("macOS control below threshold")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                }
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
         }
         .padding(12)
         .liquidGlass()

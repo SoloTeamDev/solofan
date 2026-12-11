@@ -30,6 +30,7 @@ class FanControlViewModel: ObservableObject {
     @Published var autoThreshold: Double = 60.0
     @Published var autoMaxSpeed: Int = 4500
     @Published var autoAggressiveness: Double = 1.5
+    @Published var autoRestoreSystemBelowThreshold: Bool = false
 
     /// When true (manual mode), each fan uses its own target RPM from `manualSpeeds`.
     @Published var perFanManualControl: Bool = false
@@ -180,6 +181,10 @@ class FanControlViewModel: ObservableObject {
         fanController.$autoAggressiveness
             .receive(on: DispatchQueue.main)
             .assign(to: &$autoAggressiveness)
+
+        fanController.$autoRestoreSystemBelowThreshold
+            .receive(on: DispatchQueue.main)
+            .assign(to: &$autoRestoreSystemBelowThreshold)
         
         fanController.$statusMessage
             .receive(on: DispatchQueue.main)
@@ -352,6 +357,10 @@ class FanControlViewModel: ObservableObject {
     
     func setAutoThreshold(_ threshold: Double) {
         fanController.setAutoThreshold(threshold)
+    }
+
+    func setAutoRestoreSystemBelowThreshold(_ enabled: Bool) {
+        fanController.setAutoRestoreSystemBelowThreshold(enabled)
     }
     
     func setAutoMaxSpeed(_ speed: Int) {
