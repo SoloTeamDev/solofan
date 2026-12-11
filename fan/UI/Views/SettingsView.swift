@@ -319,6 +319,18 @@ private struct LiquidGlassSettingsView: View {
             .onChange(of: autoSwitchMode) { _, enabled in
                 UserDefaults.standard.set(enabled, forKey: "autoSwitchMode")
             }
+
+            Toggle(isOn: Binding(
+                get: { viewModel.autoRestoreSystemBelowThreshold },
+                set: { viewModel.setAutoRestoreSystemBelowThreshold($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("macOS control below threshold")
+                    Text("Hand fan control back to macOS instead of 0 RPM when below threshold")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
         } header: {
             Text("Automatic Control")
         }

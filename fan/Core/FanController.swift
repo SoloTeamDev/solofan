@@ -26,11 +26,14 @@ class FanController: ObservableObject {
     @Published var autoThreshold: Double = 60.0
     @Published var autoMaxSpeed: Int = 4500
     @Published var autoAggressiveness: Double = 1.5  // 0.0 = always min, 1.5 = temp-based, 3.0 = always max
+    @Published var autoRestoreSystemBelowThreshold: Bool = false
     @Published var isControlEnabled = false
     @Published var lastWriteSuccess = false
     @Published var statusMessage: String = ""
     /// Largest target RPM last applied (used for auto-mode hysteresis).
     @Published var lastAppliedSpeed: Int = 0
+    private var hasAppliedZeroBelowThreshold: Bool = false
+    private var lastZeroApplyTime: Date?
 
     private weak var systemMonitor: SystemMonitor?
     private var autoControlTimer: Timer?
@@ -121,6 +124,7 @@ class FanController: ObservableObject {
         if mode == .manual && isControlEnabled {
             applyManualTargets()
         } else if mode == .automatic && isControlEnabled {
+            hasAppliedZeroBelowThreshold = false
             lastAppliedSpeed = 0
             updateAutoControl()
         }
@@ -186,6 +190,7 @@ class FanController: ObservableObject {
         case .automatic:
             enableManualMode()
             startAutoControl()
+            hasAppliedZeroBelowThreshold = false
             lastAppliedSpeed = 0
             updateAutoControl()
             print("FanController: Auto mode reapplied")
@@ -239,7 +244,11 @@ class FanController: ObservableObject {
         mode = newMode
 
         if newMode == .automatic {
-            restoreAutomaticControl()
+            hasAppliedZeroBelowThreshold = false
+            lastAppliedSpeed = 0
+            if autoRestoreSystemBelowThreshold {
+                restoreAutomaticControl()
+            }
             startAutoControl()
         } else {
             stopAutoControl()
@@ -316,7 +325,7 @@ class FanController: ObservableObject {
         applyFanTargets(targets)
     }
 
-    private func applyFanTargets(_ targets: [Int]) {
+    private func applyFanTargets(_ targets: [Int], allowZero: Bool = false) {
         guard let monitor = systemMonitor else {
             statusMessage = "No system monitor"
             lastWriteSuccess = false
@@ -335,8 +344,9 @@ class FanController: ObservableObject {
         applyQueue.async { [weak self] in
             guard let self = self else { return }
             var allSuccess = true
+            let minWrite = allowZero ? 0 : FanRPMBounds.absoluteWriteMinRPM
             for (i, t) in targets.enumerated() {
-                let safe = max(FanRPMBounds.absoluteWriteMinRPM, min(FanRPMBounds.absoluteWriteMaxRPM, t))
+                let safe = max(minWrite, min(FanRPMBounds.absoluteWriteMaxRPM, t))
                 if !self.runSmcHelper(args: ["set", "\(i)", "\(safe)"]) {
                     allSuccess = false
                 }
@@ -447,12 +457,59 @@ class FanController: ObservableObject {
 
         guard currentTemp > 0, monitor.numberOfFans > 0 else { return }
 
+        if currentTemp < autoThreshold {
+            if autoRestoreSystemBelowThreshold {
+                hasAppliedZeroBelowThreshold = false
+                if isControlEnabled || lastAppliedSpeed != 0 {
+                    lastAppliedSpeed = 0
+                    restoreAutomaticControl()
+                } else {
+                    let idleStatus = "Auto — System (< \(Int(autoThreshold))°C)"
+                    if statusMessage != idleStatus {
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self = self, self.mode == .automatic else { return }
+                            self.statusMessage = idleStatus
+                        }
+                    }
+                }
+            } else {
+                if !isControlEnabled {
+                    enableManualMode()
+                }
+                let cooldownElapsed = Date().timeIntervalSince(lastZeroApplyTime ?? .distantPast) > 4.0
+                let systemReclaimed = cooldownElapsed && (
+                    monitor.fanTargetSpeeds.contains { $0 > 0 } ||
+                    monitor.fanModes.contains { $0 != 1 }
+                )
+                if !hasAppliedZeroBelowThreshold || lastAppliedSpeed != 0 || systemReclaimed {
+                    let zeroTargets = Array(repeating: 0, count: monitor.numberOfFans)
+                    applyFanTargets(zeroTargets, allowZero: true)
+                    lastAppliedSpeed = 0
+                    hasAppliedZeroBelowThreshold = true
+                    lastZeroApplyTime = Date()
+                    let offStatus = "Auto — Off (0 RPM < \(Int(autoThreshold))°C)"
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self = self, self.mode == .automatic else { return }
+                        self.statusMessage = offStatus
+                    }
+                }
+            }
+            return
+        }
+
+        hasAppliedZeroBelowThreshold = false
+
         let response = autoAggressiveness
         let midPoint = 1.5
 
-        let tempFloor = 30.0
+        let tempFloor = autoThreshold
         let tempCeiling = 90.0
-        let tempRatio = max(0.0, min(1.0, (currentTemp - tempFloor) / (tempCeiling - tempFloor)))
+        let tempRatio: Double
+        if tempCeiling > tempFloor {
+            tempRatio = max(0.0, min(1.0, (currentTemp - tempFloor) / (tempCeiling - tempFloor)))
+        } else {
+            tempRatio = 1.0
+        }
         let autoCeiling = min(autoMaxSpeed, unifiedMaxClamp)
         let autoFloor = unifiedMinClamp
         let tempBasedSpeed = Double(autoFloor) + Double(max(0, autoCeiling - autoFloor)) * tempRatio
@@ -526,6 +583,8 @@ class FanController: ObservableObject {
         if savedAggressiveness >= 0.0 && savedAggressiveness <= 3.0 {
             autoAggressiveness = savedAggressiveness
         }
+
+        autoRestoreSystemBelowThreshold = defaults.bool(forKey: "autoRestoreSystemBelowThreshold")
     }
 
     func resetToSystemControl() {
@@ -543,12 +602,24 @@ class FanController: ObservableObject {
         defaults.set(autoThreshold, forKey: "autoThreshold")
         defaults.set(autoMaxSpeed, forKey: "autoMaxSpeed")
         defaults.set(autoAggressiveness, forKey: "autoAggressiveness")
+        defaults.set(autoRestoreSystemBelowThreshold, forKey: "autoRestoreSystemBelowThreshold")
     }
 
     func setAutoThreshold(_ threshold: Double) {
         autoThreshold = max(40, min(90, threshold))
         saveSettings()
         if mode == .automatic {
+            hasAppliedZeroBelowThreshold = false
+            lastAppliedSpeed = 0
+            updateAutoControl()
+        }
+    }
+
+    func setAutoRestoreSystemBelowThreshold(_ enabled: Bool) {
+        autoRestoreSystemBelowThreshold = enabled
+        saveSettings()
+        if mode == .automatic {
+            hasAppliedZeroBelowThreshold = false
             lastAppliedSpeed = 0
             updateAutoControl()
         }
